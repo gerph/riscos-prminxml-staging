@@ -245,6 +245,7 @@
     </section>
     <section title="Filing systems" dir="filesystems">
         <page href="filecore">FileCore</page>
+        <page href="filecoreformat">FileCore disc format</page>
         <page href="fileswitch">FileSwitch</page>
         <page href="fsnumberabuse">Filesystem registrant abuse</page>
         <page href="pathvariables">Path variables</page>

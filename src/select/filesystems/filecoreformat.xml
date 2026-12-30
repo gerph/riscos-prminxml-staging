@@ -1,0 +1,1541 @@
+<?xml version="1.0"?>
+<!DOCTYPE riscos-prm PUBLIC "-//Gerph//DTD PRM documentation 1.03//EN"
+                            "http://gerph.org/dtd/103/prm.dtd">
+
+<!-- This is a copy of docs/FileCoreFormat.xml in the riscos/hform2 repository,
+     with the images in another directory. Make corrections there first, and
+     copy them here. -->
+
+<!-- Sources: the RISC OS Open FileCore 3.78 and the Select FileCore 3.59
+     (s.Defns, s.Identify, s.FileCore20/25/31/33/40/45, s.BigDirCode, s.FormSWIs),
+     the notes supplied with them, and the RISC OS Open wiki's 'FileCore
+     Technical Details'. Where they differ, the code was followed. Acorn's
+     functional specifications for the RISC OS 4 FileCore (phases 1 and 2, 1997)
+     were compared with it afterwards. What earlier versions report for a disc
+     with big directories comes only from those. Checked by
+     decoding discs which FileCore 3.59 had laid out, or saved files on. -->
+
+<riscos-prm>
+<chapter title="FileCore disc format">
+
+<section title="Introduction">
+<p>
+FileCore is the part of RISC OS which organises files on discs for ADFS, SCSIFS and similar filing systems. They all use
+the same format, so that a disc written through one can be read through another. This chapter describes that format:
+every structure on the disc, and how to go from the start of the disc to the contents of any file.
+</p>
+<p>
+You need it to write software which reads, checks, repairs or creates these discs or images of them, on any system. Programs
+which only use files should use the filing system, which hides the format.
+</p>
+<p>
+The interfaces of FileCore, and the way in which the bits of a floppy disc are recorded on its tracks, are not described
+here.
+</p>
+</section>
+
+<section title="Overview">
+<p>
+A FileCore disc is a sequence of numbered sectors. It holds:
+<list>
+ <item>a <em>map</em>, which records which parts of the disc are in use</item>
+ <item>a <em>root directory</em>, called <code type="basic">$</code>, from which every other directory and file is
+  reached</item>
+ <item>on hard discs and some floppy discs, a <em>boot block</em> which says where to find the map</item>
+ <item>the files and the other directories</item>
+</list>
+</p>
+<p>
+The format has grown as discs have. There are two kinds of map and three kinds of directory, and each named format is
+a combination of them.
+</p>
+
+<subsection title="The formats">
+<p>
+<definition-table head-name="Format" head-extra="Map" head-value="Directories and use">
+ <definition name="L" extra="Old">Old directories, of 47 entries. 640K floppy discs, shared with the 8 bit Acorn computers</definition>
+ <definition name="D" extra="Old">New directories, of 77 entries. 800K floppy discs, and early hard discs</definition>
+ <definition name="E" extra="New">New directories. 800K floppy discs, and hard discs</definition>
+ <definition name="F" extra="New">New directories. 1.6M floppy discs</definition>
+ <definition name="E+" extra="New">Big directories, with long names and no fixed number of entries. 800K floppy discs, and hard discs</definition>
+ <definition name="F+" extra="New">Big directories. 1.6M floppy discs</definition>
+</definition-table>
+</p>
+<p>
+With an old map a file is always in one piece, and its directory entry gives the address of that piece. With a new map a
+file may be in many pieces. Its directory entry gives the number of an <em>object</em>, and the map shows where the pieces
+of that object are.
+</p>
+</subsection>
+
+<subsection title="Reading a file">
+<p>
+To find a file on a disc:
+<list type="ordered">
+ <item>Find which format the disc has, and its disc record. See
+  <reference type="subsection" name="Identifying the format" />.</item>
+ <item>With a new map, find the map from the disc record, and check it.</item>
+ <item>Read the root directory, whose address is in the disc record or, with an old map, is fixed.</item>
+ <item>Look for the first part of the pathname in the directory. Its entry gives an address, a length and attributes.</item>
+ <item>With a new map, use the map to turn that address into a list of fragments. With an old map, the address is the
+  position on the disc.</item>
+ <item>If the entry is a directory, read it and repeat for the next part of the pathname.</item>
+</list>
+</p>
+</subsection>
+</section>
+
+<section title="Terminology">
+<p>
+<definition-table head-name="Term" head-value="Meaning">
+ <definition name="Allocation bits">The part of the map which describes the disc. Each bit stands for one LFAU</definition>
+ <definition name="Disc address">A position on the disc, in bytes from its start</definition>
+ <definition name="Disc record">A structure which describes the shape of the disc and where its root directory is</definition>
+ <definition name="Fragment">A piece of the disc, a whole number of LFAUs, which holds all or part of one object</definition>
+ <definition name="idlen">The number of bits in the map which hold the object id of a fragment</definition>
+ <definition name="Indirect disc address">The form of address used in directories and for the root directory. With a new map it
+  names an object, and a position in it</definition>
+ <definition name="LFAU">Large File Allocation Unit: the number of bytes which one allocation bit stands for</definition>
+ <definition name="Object">The space with one object id, made of one or more fragments. It holds one file or directory, or
+  several small ones</definition>
+ <definition name="Zone">A part of the disc described by one sector of a new map</definition>
+</definition-table>
+</p>
+</section>
+
+<section title="Common rules">
+
+<subsection title="Numbers">
+<p>
+Numbers of more than one byte are stored with the lowest byte first, and are unsigned. They may be at any address: many of
+the
+structures are not aligned to words. Bits are numbered from 0, the lowest bit of a byte. In the map, bit <em>n</em> of a
+sector is bit (<em>n</em> AND 7) of byte (<em>n</em> DIV 8).
+</p>
+<p>
+Hexadecimal numbers are written with a leading &hex;. K, M and G are powers of 1024. In the pseudocode, <code
+type="pseudo">AND</code>,
+<code type="pseudo">OR</code> and <code type="pseudo">EOR</code> act on bits, and <code type="pseudo">DIV</code> rounds down.
+</p>
+</subsection>
+
+<subsection title="Reserved fields">
+<p>
+Software which writes a reserved field must set it to zero. Software which changes a structure should keep the values it
+finds in reserved
+fields, since a later version may have given them a meaning.
+</p>
+</subsection>
+
+<subsection title="Byte checksum">
+<p>
+The boot block and the old map end with a checksum of the bytes before it. The bytes are added from the last to the first,
+leaving out the checksum itself,
+and the carry from each addition is added into the next one. The carry from the last addition is discarded.
+</p>
+<p>
+<extended-example type="pseudo">sum = 0
+carry = 0
+for i = length - 2 down to 0
+    sum = sum + block[i] + carry
+    carry = sum DIV 256
+    sum = sum AND 255
+checksum = sum
+</extended-example>
+</p>
+</subsection>
+
+<subsection title="Accumulated check">
+<p>
+The directories and the defect lists use a check which is accumulated in a 32 bit word, starting from zero. Each value,
+which may be a word or
+a single byte, is included by rotating the accumulator right by 13 bits and combining the value with it:
+</p>
+<p>
+<extended-example type="pseudo">check = (check ROR 13) EOR value
+</extended-example>
+</p>
+<p>
+At the end the four bytes of the word are combined to give the check byte:
+</p>
+<p>
+<extended-example type="pseudo">check = check EOR (check >> 16)
+check = check EOR (check >> 8)
+check byte = check AND 255
+</extended-example>
+</p>
+</subsection>
+</section>
+
+<section title="Disc layout">
+
+<subsection title="Discs with an old map">
+<p>
+The map is always at the start of the disc, and the root directory is at a fixed address: &hex;200 in L format, and
+&hex;400 in D format. A D format hard disc also has a boot block, at &hex;C00, straight after the root directory. Files
+follow.
+</p>
+<p>
+<image src="filecoreformat/old-map-disc.svg" type="svg" width="434" caption="A D format floppy disc"/>
+</p>
+</subsection>
+
+<subsection title="Discs with a new map">
+<p>
+The map is at the start of the middle zone, so that the disc heads have less far to move between it and the
+files. The two copies follow one another. In E and F format the root directory follows them. With big directories it is in an
+object of its own, normally straight after the map. The boot block is at &hex;C00.
+</p>
+<p>
+<image src="filecoreformat/new-map-disc.svg" type="svg" width="458" caption="A 100MB E format hard disc. The regions are not to scale"/>
+</p>
+<p>
+A disc with only one zone has its map at address 0. An E format floppy disc is like this, and has no boot block. A hard disc
+with one zone does have a boot
+block, and the map must end before it.
+</p>
+<p>
+FileCore does not use the bytes before &hex;C00 on a disc of more than one zone. They are free for other uses, such as a
+partition
+table.
+</p>
+</subsection>
+
+<subsection title="Floppy discs">
+<p>
+Floppy discs have 80 tracks on each of two sides. These are the shapes of the standard formats:
+</p>
+<p>
+<definition-table head-name="Format" head-extra="Size" head-value="Shape">
+ <definition name="L" extra="640K">16 sectors of 256 bytes on each track, double density, sequenced sides</definition>
+ <definition name="D, E and E+" extra="800K">5 sectors of 1024 bytes on each track, double density, interleaved sides</definition>
+ <definition name="F and F+" extra="1600K">10 sectors of 1024 bytes on each track, quad density, interleaved sides</definition>
+</definition-table>
+</p>
+<p>
+With interleaved sides, disc addresses go along a track on the first side, then the same track on the second side,
+then the next track. With sequenced sides they go along all the tracks of the first side, and then all those of the
+second. A disc image is normally in the order of disc addresses, but some programs write
+an L format image in interleaved order.
+</p>
+</subsection>
+</section>
+
+<section title="Disc record">
+
+<subsection title="Layout of the disc record">
+<p>
+The disc record is 60 bytes long. It is found at offset 4 of the first sector of a new map, and at offset
+&hex;1C0 of the boot block. An old map has no disc record.
+</p>
+<p>
+<offset-table head-name="Name" head-data-size="Size" head-value="Contents">
+ <offset number="0" name="log2secsize" data-size="1">Log base 2 of the sector size in bytes: 8 to 12</offset>
+ <offset number="1" name="secspertrack" data-size="1">Number of sectors on each track</offset>
+ <offset number="2" name="heads" data-size="1">Number of heads. For sequenced sides this is one less than the number of
+  heads</offset>
+ <offset number="3" name="density" data-size="1">How the disc is recorded; see
+  <reference type="subsection" name="Density" /></offset>
+ <offset number="4" name="idlen" data-size="1">Number of bits in an object id</offset>
+ <offset number="5" name="log2bpmb" data-size="1">Log base 2 of the LFAU, which is the number of bytes for each allocation
+  bit</offset>
+ <offset number="6" name="skew" data-size="1">Number of sectors by which the first sector of a track is displaced from that
+  of the track before it</offset>
+ <offset number="7" name="bootoption" data-size="1">What to do with <filename>!Boot</filename> when the disc is booted: 0
+  for nothing, 1 to load it, 2 to run it, 3 to execute it as
+  commands</offset>
+ <offset number="8" name="lowsector" data-size="1">Flags and the lowest sector number; see
+  <reference type="subsection" name="Low sector" /></offset>
+ <offset number="9" name="nzones" data-size="1">Number of zones, bits 0-7</offset>
+ <offset number="10" name="zone_spare" data-size="2">Number of bits in each sector of the map which are not allocation
+  bits</offset>
+ <offset number="12" name="root" data-size="4">Indirect disc address of the root directory</offset>
+ <offset number="16" name="disc_size" data-size="4">Size of the disc in bytes, bits 0-31</offset>
+ <offset number="20" name="disc_id" data-size="2">A number which helps to tell discs with the same name apart; see
+  <reference type="subsection" name="Disc id" /></offset>
+ <offset number="22" name="disc_name" data-size="10">Name of the disc. If it is shorter than 10 characters it is followed by
+  a space or a control character</offset>
+ <offset number="32" name="disc_type" data-size="4">Used by FileCore in memory. Ignore the value on the disc, which may be
+  anything, and write zero</offset>
+ <offset number="36" name="disc_size_2" data-size="4">Size of the disc in bytes, bits 32-63</offset>
+ <offset number="40" name="log2sharesize" data-size="1">Bits 0-3: log base 2 of the sharing unit, in sectors. Bits 4-7 are
+  reserved</offset>
+ <offset number="41" name="big_flag" data-size="1">Bit 0 is set if the disc is larger than 512MB. Bits 1-7 are
+  reserved</offset>
+ <offset number="42" name="nzones_2" data-size="1">Number of zones, bits 8-15</offset>
+ <offset number="43" data-size="1" state="reserved" />
+ <offset number="44" name="format_version" data-size="4">0 for new directories, or 1 for big directories</offset>
+ <offset number="48" name="root_size" data-size="4">Size of the root directory in bytes, if format_version is 1. Otherwise
+  zero. In the boot block it may be out of date</offset>
+ <offset number="52" data-size="8" state="reserved" />
+</offset-table>
+</p>
+<p>
+Versions of FileCore before RISC OS 3.6 used only the first 36 bytes, and the rest were reserved. A disc from those versions
+has zeros there, which have the right
+meaning for it.
+</p>
+</subsection>
+
+<subsection title="Density">
+<p>
+<value-table head-number="Value" head-value="Meaning">
+ <value number="0">Hard disc</value>
+ <value number="1">Single density (125 Kbits/s FM)</value>
+ <value number="2">Double density (250 Kbits/s MFM)</value>
+ <value number="3">Double density, faster rotation (300 Kbits/s MFM)</value>
+ <value number="4">Quad density (500 Kbits/s MFM)</value>
+ <value number="8">Octal density (1000 Kbits/s MFM)</value>
+</value-table>
+</p>
+</subsection>
+
+<subsection title="Low sector">
+<p>
+<bitfield-table>
+ <bit number="0-5">Lowest sector number on a track</bit>
+ <bit number="6" state="set">The sides are sequenced</bit>
+ <bit number="6" state="clear">The sides are interleaved</bit>
+ <bit number="7" state="set">The disc has 40 tracks, and the drive must step twice for each one</bit>
+</bitfield-table>
+</p>
+<p>
+This field tells the driver how to reach the sectors. It does not change the disc addresses used in this chapter.
+</p>
+</subsection>
+
+<subsection title="Disc id">
+<p>
+The disc id is chosen at random when the disc is formatted. FileCore adds 1 to it when it first changes the disc after
+mounting it. This means that a disc which
+has been altered elsewhere can be recognised as changed when it is put back. Only the disc record in the map is updated, so
+the copy in the boot block is normally out of date.
+</p>
+</subsection>
+
+<subsection title="Limits on the disc record">
+<p>
+FileCore refuses a disc with a new map unless all these are true:
+<list>
+ <item>The sector size, sectors per track, heads and density suit the drive. The sectors per track of a floppy disc are not
+  compared.</item>
+ <item>There are fewer sectors of skew than sectors on a track.</item>
+ <item>The smaller of idlen and 15 is at least log2secsize + 3. This is because a free link must be able to reach any bit of
+  a sector.</item>
+ <item>The number of zones, multiplied by the object ids in each zone, is less than 2 to the power idlen. See
+  <reference type="subsection" name="Object ids" />.</item>
+ <item>The disc extends into the last zone.</item>
+ <item>If format_version is 0 and idlen is 15 or less, the root directory is where
+  <reference type="subsection" name="Position of the root directory" /> says.</item>
+</list>
+</p>
+<p>
+These limits depend on the version:
+</p>
+<p>
+<definition-table head-name="FileCore" head-extra="Largest idlen" head-value="Sector sizes in bytes">
+ <definition name="3.59" extra="19">256, 512 and 1024</definition>
+ <definition name="3.78" extra="21">256, 512, 1024, 2048 and 4096</definition>
+</definition-table>
+</p>
+<p>
+FileCore keeps one copy of the map of each disc in memory, in a dynamic area with a fixed largest size. This is 4MB in
+version 3.59, and about 5.8MB in 3.78. A map for the largest idlen which each version accepts is always smaller.
+</p>
+<p>
+Hard discs normally use 512 byte sectors. The shape given for a hard disc may be invented,
+since modern drives are addressed by sector number.
+</p>
+</subsection>
+</section>
+
+<section title="Boot block">
+
+<subsection title="Layout of the boot block">
+<p>
+The boot block is 512 bytes long, at disc address &hex;C00. All hard discs have one, and so do floppy discs with a new map
+of more than one zone, such as F format. L, D and E format floppy discs do not.
+</p>
+<p>
+<offset-table head-name="Name" head-data-size="Size" head-value="Contents">
+ <offset number="&amp;000" name="Defect lists" data-size="variable">One or two lists of the places which cannot be used; see
+  <reference type="subsection" name="Defect lists" />. The rest of this area is zero</offset>
+ <offset number="&amp;1BC" name="Driver parameters" data-size="4">For the disc driver. ADFS keeps the address at which to
+  park the heads here. The driver may also use
+  bytes before this which the defect lists do not</offset>
+ <offset number="&amp;1C0" name="Disc record" data-size="60">As in <reference type="subsection"
+  name="Layout of the disc record" /></offset>
+ <offset number="&amp;1FC" name="Partition type" data-size="1">Bits 0-3: another partition on the disc: 0 for none, 1 for
+  RISC iX on an ST506 drive, 2 for RISC iX on a SCSI
+  drive. Bits 4-7 are reserved</offset>
+ <offset number="&amp;1FD" name="Partition start" data-size="2">First cylinder of the other partition</offset>
+ <offset number="&amp;1FF" name="Checksum" data-size="1">See <reference type="subsection" name="Byte checksum" /></offset>
+</offset-table>
+</p>
+<p>
+The disc address of the other partition is its first cylinder &times; heads &times; sectors per track &times; sector size.
+</p>
+<p>
+ADFS uses the byte at &hex;1BA when it sets up an IDE drive. The value 1 asks for the drive to be addressed by sector
+number, and not by cylinder, head and sector.
+</p>
+</subsection>
+
+<subsection title="The disc record in the boot block">
+<p>
+The disc record in the boot block is used to find the map. Once the map has been read, its own disc record is the one to
+use. FileCore compares the fields of the two which describe the shape of the disc and the map, and rejects the disc if they
+differ. The boot option, the disc id, the disc name, the disc type and root_size may differ.
+</p>
+<p>
+root_size differs once a big root directory has grown, as FileCore then updates only the map. The boot block still has the
+size from when the disc was formatted, or zero.
+</p>
+<p>
+On a hard disc with an old map, the boot block is the only place with a disc record. In it nzones is zero and root is
+&hex;400.
+</p>
+</subsection>
+
+<subsection title="Defect lists">
+<p>
+Each entry in a defect list is a word. The first list gives the disc address, in bytes, of each defective sector in
+the first 512MB of the disc. It ends with the word &hex;200000<em>xx</em>.
+</p>
+<p>
+If the big flag is set in the disc record, a second list follows immediately. It gives the sector number of each defective
+sector from 512MB onwards, and ends with &hex;400000<em>xx</em>. It must be present on such a disc even if it is
+empty.
+</p>
+<p>
+In each terminator <em>xx</em> is the <reference type="subsection" name="Accumulated check" /> of the entries in that list,
+as words. The
+terminator itself is not included, so an empty list has the check byte zero.
+</p>
+<p>
+With a new map, the sectors in the lists are also allocated to the object for defects, so a program which only reads the disc
+need not look at the lists. With an old map the driver leaves out the defective sectors when it works out where a disc
+address is. The addresses in the list are true positions, not adjusted for earlier defects.
+</p>
+</subsection>
+</section>
+
+<section title="Old map">
+
+<subsection title="Layout of the old map">
+<p>
+The old map is 512 bytes long, at address 0. Addresses and lengths in it are in units of 256 bytes, whatever the
+sector size is. There is only one copy.
+</p>
+<p>
+<offset-table head-name="Name" head-data-size="Size" head-value="Contents">
+ <offset number="0" name="FreeStart" data-size="246">Start of each free space: 82 entries of 3 bytes</offset>
+ <offset number="246" data-size="1" state="reserved" />
+ <offset number="247" name="OldName0" data-size="5">Characters 0, 2, 4, 6 and 8 of the disc name</offset>
+ <offset number="252" name="OldSize" data-size="3">Size of the disc</offset>
+ <offset number="255" name="Check0" data-size="1"><reference type="subsection" name="Byte checksum" /> of bytes 0 to
+  254</offset>
+ <offset number="256" name="FreeLen" data-size="246">Length of each free space: 82 entries of 3 bytes</offset>
+ <offset number="502" name="OldName1" data-size="5">Characters 1, 3, 5, 7 and 9 of the disc name</offset>
+ <offset number="507" name="OldId" data-size="2">Disc id</offset>
+ <offset number="509" name="OldBoot" data-size="1">Boot option, as in the disc record</offset>
+ <offset number="510" name="FreeEnd" data-size="1">Three times the number of free spaces</offset>
+ <offset number="511" name="Check1" data-size="1">Byte checksum of bytes 256 to 510</offset>
+</offset-table>
+</p>
+<p>
+The disc name ends at the first zero byte, or after 10 characters.
+</p>
+</subsection>
+
+<subsection title="Free spaces">
+<p>
+Entry <em>n</em> of FreeStart and entry <em>n</em> of FreeLen describe one free space. Only the entries before FreeEnd have
+a meaning. The free spaces must be in ascending order,
+with some space in use between each and the next, and must end by the end of the disc. The first must be after the root
+directory.
+</p>
+<p>
+There can be no more than 82 free spaces. A disc which needs more has to be compacted before more files can be deleted or
+saved. Everything outside the free spaces is in use, but the map does not say by what.
+</p>
+</subsection>
+</section>
+
+<section title="New map">
+
+<subsection title="Zones">
+<p>
+The disc is divided into zones, numbered from 0. The map has one sector for each zone, in order. Each
+bit of the sector stands for one LFAU of the disc, except for a header and the bits which are not used.
+</p>
+<p>
+These values come from the disc record:
+</p>
+<p>
+<extended-example type="pseudo">nzones     = nzones field + 256 * nzones_2 field
+zone_bits  = 8 * sector size - zone_spare
+</extended-example>
+</p>
+<p>
+zone_bits is the number of allocation bits in each zone, except for zone 0, which has 480 fewer because the disc record
+takes up 60
+bytes of its sector. zone_spare is at least 32, for the bits of the header. Any more are at the end of the sector, and
+are not used.
+</p>
+<p>
+<image src="filecoreformat/zone.svg" type="svg" width="700" caption="One sector of the map, and one of the fragments in it"/>
+</p>
+</subsection>
+
+<subsection title="Layout of a map sector">
+<p>
+<offset-table head-name="Name" head-data-size="Size" head-value="Contents">
+ <offset number="0" name="ZoneCheck" data-size="1">Check byte for this sector; see <reference type="subsection"
+  name="Zone check" /></offset>
+ <offset number="1" name="FreeLink" data-size="2">Bits 0-14: distance in bits from bit 8 of the sector, where this field
+  starts, to the first free fragment, or 0 if
+  there are none. Bit 15 is always set</offset>
+ <offset number="3" name="CrossCheck" data-size="1">The values of this byte in all the zones, combined with EOR, give
+  &amp;FF</offset>
+ <offset number="4" name="Disc record" data-size="60">In zone 0 only</offset>
+ <offset number="4 or 64" name="Allocation bits" data-size="variable">The fragments of the zone, one after the other. They
+  start at bit 512 of the sector in
+  zone 0, and at bit 32 in other zones</offset>
+</offset-table>
+</p>
+<p>
+The allocation bits of every zone end just before bit (zone_bits + 32) of its sector.
+</p>
+</subsection>
+
+<subsection title="Position of the map">
+<p>
+The first copy of the map starts where the middle zone does. This is zone (nzones DIV 2). The second copy starts straight
+after the last sector of the first.
+</p>
+<p>
+<extended-example type="pseudo">middle = nzones DIV 2
+if middle = 0
+    map address = 0
+else
+    map address = (middle * zone_bits - 480) * LFAU
+</extended-example>
+</p>
+<p>
+A copy is good if bit 15 of FreeLink is set and the ZoneCheck is right in every zone, and the CrossCheck bytes combine to
+give &hex;FF. The two copies are normally identical.
+FileCore uses the second only if the first is not good.
+</p>
+</subsection>
+
+<subsection title="Disc address of an allocation bit">
+<p>
+The allocation bits of all the zones, joined together, cover the disc from its start with no gaps. For bit <em>b</em> of the
+sector
+of zone <em>z</em>:
+</p>
+<p>
+<extended-example type="pseudo">if z = 0
+    disc address = (b - 512) * LFAU
+else
+    disc address = (z * zone_bits - 480 + b - 32) * LFAU
+</extended-example>
+</p>
+</subsection>
+
+<subsection title="Fragments">
+<p>
+The allocation bits of a zone are completely divided into fragments. Each is described by the bits which stand for its own
+space:
+<list type="ordered">
+ <item>A number, lowest bit first. In a fragment which is in use, this is the object id, and is idlen bits long.
+  In a free fragment it is the free link, and is idlen or 15 bits long, whichever is smaller.</item>
+ <item>As many zero bits as are needed.</item>
+ <item>A single 1 bit, which ends the fragment.</item>
+</list>
+</p>
+<p>
+To find the end of a fragment, skip the number and then look for the first bit which is 1. The length of the fragment, in
+LFAUs, is the number of bits from the start of the number to that bit inclusive.
+</p>
+<p>
+A fragment cannot be shorter than idlen + 1 bits. If the LFAU is smaller than a sector, every fragment is also a
+whole number of sectors, and starts at the start of a sector. A fragment never crosses from one zone into the next, so an
+object which does
+so has a fragment in each.
+</p>
+</subsection>
+
+<subsection title="Free fragments">
+<p>
+A free fragment looks the same as one in use. The only way to recognise it is to follow the chain of free fragments in the
+zone:
+<list type="ordered">
+ <item>If bits 0-14 of FreeLink are zero, the zone has no free fragments. Otherwise the first one is at bit 8 + that
+  value.</item>
+ <item>The link at the start of each free fragment is the distance in bits from the start of that fragment to the start of
+  the next one.</item>
+ <item>A link of zero marks the last.</item>
+</list>
+</p>
+<p>
+The chain is in ascending order and never leaves the zone. A program which goes through a zone should therefore keep the
+position of the next free fragment, and
+compare it with the position of each fragment as it is reached.
+</p>
+</subsection>
+
+<subsection title="Object ids">
+<p>
+Object ids are shared out between the zones, so that the zone where an object starts can be worked out from its id:
+</p>
+<p>
+<extended-example type="pseudo">ids_per_zone = zone_bits DIV (idlen + 1)
+</extended-example>
+</p>
+<p>
+Zone <em>z</em> has the ids from <em>z</em> &times; ids_per_zone up to, but not including, (<em>z</em> + 1) &times;
+ids_per_zone. An object must have at least one
+fragment in the zone which its id belongs to. FileCore relies on this: to find an id which is not in use, it looks only at
+the fragments of that one
+zone. Object 2 is the exception. Three ids have special uses:
+</p>
+<p>
+<value-table head-number="Id" head-value="Use">
+ <value number="0">Not used for any object</value>
+ <value number="1">Space which cannot be used: defects, and any allocation bits which are beyond the end of the disc</value>
+ <value number="2">The map, the boot block with everything before it and, unless it has an object of its own, the root
+  directory</value>
+</value-table>
+</p>
+</subsection>
+
+<subsection title="Finding the fragments of an object">
+<p>
+An object's fragments must be joined in the right order to give its contents:
+<list type="ordered">
+ <item>Start at zone (id DIV ids_per_zone). For object 2, start at the middle zone, (nzones DIV 2).</item>
+ <item>Go through the zone from its first allocation bit to its last. Each fragment with this id which is not free is the
+  next piece of the
+  object.</item>
+ <item>Go on to the next zone. After the last zone, go on to zone 0. Stop after visiting every zone once.</item>
+</list>
+</p>
+<p>
+This means that the first piece of object 2 is the map, even though the boot block has a lower address on the disc.
+</p>
+<p>
+An object may be longer than the file in it. The length in the directory entry says where the file ends.
+</p>
+</subsection>
+
+<subsection title="Zone check">
+<p>
+The check byte of a map sector is found by adding all its words, with byte 0 of the sector taken as zero. The words are
+added from
+the last to the first. The carry from each addition is added into the next one, and that from the last addition is discarded.
+</p>
+<p>
+<extended-example type="pseudo">sum = 0
+carry = 0
+for offset = sector size - 4 down to 0 in steps of 4
+    word = word at offset in the sector
+    if offset = 0
+        word = word AND &amp;FFFFFF00
+    sum = sum + word + carry
+    carry = sum DIV 2^32
+    sum = sum AND &amp;FFFFFFFF
+sum = sum EOR (sum >> 16)
+sum = sum EOR (sum >> 8)
+ZoneCheck = sum AND 255
+</extended-example>
+</p>
+</subsection>
+</section>
+
+<section title="Indirect disc addresses">
+
+<subsection title="With an old map">
+<p>
+The address in a directory entry is the disc address DIV 256, in three bytes. The file is all in one piece, starting there.
+</p>
+</subsection>
+
+<subsection title="With a new map">
+<p>
+<bitfield-table>
+ <bit number="0-7" name="Sharing offset">Where in the object this file or directory starts</bit>
+ <bit number="8-28" name="Object id">The object which holds it</bit>
+ <bit number="29-31" name="Drive">Used by FileCore in memory. Zero on the disc</bit>
+</bitfield-table>
+</p>
+<p>
+In new directories only the lower three bytes are stored, so the id has no more than 16 bits. Discs with new directories
+should have an idlen of 15 or less, as earlier versions of FileCore accept nothing more.
+</p>
+<p>
+A sharing offset of 0 means that the object holds nothing else, and the file starts at the start of the object. Any other
+value means that the object may be shared, and gives the start of the file:
+</p>
+<p>
+<extended-example type="pseudo">sharing unit     = sector size * 2^log2sharesize
+offset in object = (sharing offset - 1) * sharing unit
+</extended-example>
+</p>
+<p>
+A file with a length of zero has no space. Its address has no meaning and must not be looked up. FileCore stores the value
+1 with a new map.
+</p>
+</subsection>
+
+<subsection title="Shared objects">
+<p>
+The smallest possible fragment may be much larger than a small file. To avoid wasting the space, small files may
+share an object. Only files in the same directory may share one, and they may also share the object which holds the
+directory itself. This means that only one
+directory has to be read to find out whether an object is still in use after a file is deleted.
+</p>
+<p>
+<image src="filecoreformat/sharing.svg" type="svg" width="700" caption="A directory which shares its object with two of its files. The sharing unit is 512 bytes"/>
+</p>
+<p>
+Each starts on a multiple of the sharing unit, which is the sector size &times; 2 to the power log2sharesize. The largest
+sharing offset is 255, so nothing can start after 254 sharing units. A disc with a large LFAU needs a large sharing unit if
+all of its smallest fragment is to be usable.
+</p>
+</subsection>
+
+<subsection title="Position of the root directory">
+<p>
+In E and F format the root directory is in object 2, after the map. Its address must be:
+</p>
+<p>
+<extended-example type="pseudo">share = 2^log2sharesize
+if nzones = 1 and density = 0
+    root = &amp;200 + 1 + (&amp;E00 + sector size - 1) DIV sector size
+else
+    root = &amp;200 + 1 + (2 * nzones + share - 1) DIV share
+</extended-example>
+</p>
+<p>
+The first case is for a hard disc of one zone, where the root directory follows the boot block.
+</p>
+<p>
+With big directories the root directory is in an object of its own, and its address can be anything which is valid. Always
+take it from the disc record.
+</p>
+<p>
+Some formatters have put a big root directory in object 2 when idlen is 15 or less. FileCore accepts such a disc, but damages
+it when the root directory grows. The pieces of object 2 are the map and then the boot block with everything before it, so
+the directory is continued at the start of the disc. When it grows beyond the first 3K of that, it overwrites the boot block
+and the disc can no longer be mounted. Software which finds a disc like this should not add to its root directory. The files
+should be copied to a disc which has been formatted correctly.
+</p>
+</subsection>
+</section>
+
+<section title="Directories">
+
+<subsection title="Old and new directories">
+<p>
+Old and new directories have the same header and the same size of entry. They differ in their length, in the order of the
+fields at the end, and in where the attributes are.
+</p>
+<p>
+<definition-table head-name="Kind" head-extra="Size" head-value="Entries">
+ <definition name="Old" extra="1280 bytes">Up to 47</definition>
+ <definition name="New" extra="2048 bytes">Up to 77</definition>
+</definition-table>
+</p>
+<p>
+A directory starts with this header:
+</p>
+<p>
+<offset-table head-name="Name" head-data-size="Size" head-value="Contents">
+ <offset number="0" name="StartMasSeq" data-size="1">Sequence number, which is changed each time the directory is
+  written</offset>
+ <offset number="1" name="StartName" data-size="4">The characters <code type="basic">Hugo</code> or <code
+  type="basic">Nick</code></offset>
+ <offset number="5" name="Entries" data-size="variable">The entries, of 26 bytes each</offset>
+</offset-table>
+</p>
+<p>
+<code type="basic">Hugo</code> and <code type="basic">Nick</code> mean the same, and software which reads either kind of
+ directory should accept both. Use <code type="basic">Hugo</code> on L format discs, for compatibility with 8 bit systems.
+ The
+name does not say which kind of directory it is. That follows from the format of the disc.
+</p>
+</subsection>
+
+<subsection title="Entries in old and new directories">
+<p>
+<offset-table head-name="Name" head-data-size="Size" head-value="Contents">
+ <offset number="0" name="DirObName" data-size="10">Name of the file or directory</offset>
+ <offset number="10" name="DirLoad" data-size="4">Load address; see <reference type="subsection"
+  name="Load and execution addresses" /></offset>
+ <offset number="14" name="DirExec" data-size="4">Execution address</offset>
+ <offset number="18" name="DirLen" data-size="4">Length in bytes</offset>
+ <offset number="22" name="DirIndDiscAdd" data-size="3">Indirect disc address, bits 0-23</offset>
+ <offset number="25" name="NewDirAtts" data-size="1">In a new directory, the <reference type="subsection" name="Attributes"
+  />. In an old directory, a sequence
+  number, which can be ignored</offset>
+</offset-table>
+</p>
+<p>
+A name shorter than 10 characters ends with a control character, normally 13. The bytes after that have no meaning, and may
+not be zero.
+</p>
+<p>
+The entries follow one another with no gaps. The list ends at the first entry whose first byte is zero, or after the
+last entry which the directory can hold.
+</p>
+</subsection>
+
+<subsection title="End of an old directory">
+<p>
+<offset-table head-name="Name" head-data-size="Size" head-value="Contents">
+ <offset number="&amp;4CB" name="OldDirLastMark" data-size="1">Zero, which marks the end of a full list of entries</offset>
+ <offset number="&amp;4CC" name="OldDirName" data-size="10">Name of the directory</offset>
+ <offset number="&amp;4D6" name="OldDirParent" data-size="3">Indirect disc address of the parent directory</offset>
+ <offset number="&amp;4D9" name="OldDirTitle" data-size="19">Title of the directory</offset>
+ <offset number="&amp;4EC" data-size="14" state="reserved" />
+ <offset number="&amp;4FA" name="EndMasSeq" data-size="1">Same as StartMasSeq</offset>
+ <offset number="&amp;4FB" name="EndName" data-size="4">Same as StartName</offset>
+ <offset number="&amp;4FF" name="DirCheckByte" data-size="1">See <reference type="subsection" name="Directory check byte"
+  /></offset>
+</offset-table>
+</p>
+</subsection>
+
+<subsection title="End of a new directory">
+<p>
+<offset-table head-name="Name" head-data-size="Size" head-value="Contents">
+ <offset number="&amp;7D7" name="NewDirLastMark" data-size="1">Zero, which marks the end of a full list of entries</offset>
+ <offset number="&amp;7D8" data-size="2" state="reserved" />
+ <offset number="&amp;7DA" name="NewDirParent" data-size="3">Indirect disc address of the parent directory</offset>
+ <offset number="&amp;7DD" name="NewDirTitle" data-size="19">Title of the directory</offset>
+ <offset number="&amp;7F0" name="NewDirName" data-size="10">Name of the directory</offset>
+ <offset number="&amp;7FA" name="EndMasSeq" data-size="1">Same as StartMasSeq</offset>
+ <offset number="&amp;7FB" name="EndName" data-size="4">Same as StartName</offset>
+ <offset number="&amp;7FF" name="DirCheckByte" data-size="1">See <reference type="subsection" name="Directory check byte"
+  /></offset>
+</offset-table>
+</p>
+</subsection>
+
+<subsection title="Rules for every directory">
+<p>
+The parent of the root directory is the root directory itself. Do not rely on the name or title stored in the root
+directory: it may be <code type="basic">$</code>, or the name of the disc.
+</p>
+<p>
+Entries are in ascending order of name, compared character by character without regard to the case of letters. When one name
+is the start of another, the shorter comes first. FileCore stops
+looking for a name when it reaches one which is greater, so an entry which is out of order may not be found. Two entries
+cannot have names which differ only in case.
+</p>
+<p>
+If the sequence numbers or the names at the two ends of a directory differ, it was not completely written, and FileCore
+reports it as broken.
+</p>
+</subsection>
+
+<subsection title="Directory check byte">
+<p>
+The check byte of an old or new directory is an <reference type="subsection" name="Accumulated check" /> of the parts which
+are in use, taken in this order:
+<list type="ordered">
+ <item>Whole words from the start of the directory, as long as they are completely before the end of the last entry.</item>
+ <item>The bytes, one by one, from there to the end of the last entry.</item>
+ <item>The bytes, one by one, from the byte after the last mark to the next word boundary.</item>
+ <item>Whole words from there up to, but not including, the last word of the directory.</item>
+</list>
+</p>
+<p>
+The end of the last entry is at 5 + 26 &times; the number of entries. Word boundaries are counted from the start of the
+directory.
+</p>
+<p>
+Early systems did not write a check byte in old directories, so its value there may be wrong. FileCore does not test it when
+it
+reads an old directory, and other software should not either. It should be written correctly.
+</p>
+</subsection>
+
+<subsection title="Attributes">
+<p>
+In new directories, and in the lowest byte of the attributes in big directories:
+</p>
+<p>
+<bitfield-table>
+ <bit number="0" state="set">The owner may read the file</bit>
+ <bit number="1" state="set">The owner may write to the file</bit>
+ <bit number="2" state="set">The file or directory is locked against being deleted, renamed or replaced</bit>
+ <bit number="3" state="set">This is a directory</bit>
+ <bit number="4" state="set">Others may read the file</bit>
+ <bit number="5" state="set">Others may write to the file</bit>
+ <bit number="6-7" state="reserved" />
+</bitfield-table>
+</p>
+<p>
+Bits 0 and 1 have no meaning for a directory. The order is not that of the attributes returned by <reference type="swi"
+name="OS_File" />, where the locked attribute is bit 3.
+</p>
+<p>
+In old directories the attributes are in the top bits of the first five characters of the name, which must be removed before
+the name is used. This means that names on these discs can use only 7 bit characters.
+</p>
+<p>
+<definition-table head-name="Top bit of character" head-value="Meaning when set">
+ <definition name="0">The owner may read the file</definition>
+ <definition name="1">The owner may write to the file</definition>
+ <definition name="2">The file or directory is locked</definition>
+ <definition name="3">This is a directory</definition>
+ <definition name="4">The file may only be executed. This was used by 8 bit systems. RISC OS treats it as permission for the owner to read</definition>
+</definition-table>
+</p>
+<p>
+The characters are counted from 0, and the five bits are present even if the name is shorter than that.
+</p>
+</subsection>
+
+<subsection title="Load and execution addresses">
+<p>
+If the top 12 bits of the load address are all set, the two words hold a filetype and a date:
+</p>
+<p>
+<extended-example type="format">Load address         &amp;FFFtttdd
+Execution address    &amp;dddddddd
+</extended-example>
+</p>
+<p>
+<em>ttt</em> is the filetype. The ten digits <em>dd dddddddd</em> are the time when the file was last changed, in hundredths
+ of a second since the start of 1900, in Universal Time. The two digits in the load address are the highest.
+</p>
+<p>
+Otherwise they are the address at which to load the file and the address at which to start it.
+</p>
+</subsection>
+</section>
+
+<section title="Big directories">
+
+<subsection title="Layout of a big directory">
+<p>
+A big directory has a header, the entries, a <em>name heap</em> which holds the names, some spare space, and a tail. Its
+size is a multiple of 2048 bytes, from 2048 bytes to 4MB. It grows when more room is needed. The fields of
+4 bytes are all aligned to words.
+</p>
+<p>
+<offset-table head-name="Name" head-data-size="Size" head-value="Contents">
+ <offset number="0" name="StartMasSeq" data-size="1">Sequence number, which is changed each time the directory is
+  written</offset>
+ <offset number="1" name="BigDirVersion" data-size="3">Zero. Software should reject any other value</offset>
+ <offset number="4" name="BigDirStartName" data-size="4">The characters <code type="basic">SBPr</code></offset>
+ <offset number="8" name="BigDirNameLen" data-size="4">Length of the name of the directory</offset>
+ <offset number="12" name="BigDirSize" data-size="4">Size of the directory, in bytes</offset>
+ <offset number="16" name="BigDirEntries" data-size="4">Number of entries</offset>
+ <offset number="20" name="BigDirNamesSize" data-size="4">Size of the name heap, in bytes</offset>
+ <offset number="24" name="BigDirParent" data-size="4">Indirect disc address of the parent directory</offset>
+ <offset number="28" name="BigDirName" data-size="variable">Name of the directory, then a byte of 13, then zeros up to a
+  word boundary</offset>
+</offset-table>
+</p>
+<p>
+A name of <em>n</em> characters, with its terminator and the zeros, takes up (<em>n</em> + 4) AND NOT 3 bytes. The rest of
+the
+directory is found from these values:
+</p>
+<p>
+<extended-example type="pseudo">entries start   = 28 + ((BigDirNameLen + 4) AND NOT 3)
+name heap start = entries start + 28 * BigDirEntries
+name heap end   = name heap start + BigDirNamesSize
+tail start      = BigDirSize - 8
+</extended-example>
+</p>
+<p>
+The size of a directory is not known until its header has been read. Read the first 2048 bytes, which are always present, and
+check BigDirStartName, BigDirVersion and that BigDirSize is a valid size. Then read the rest, if there is any.
+</p>
+</subsection>
+
+<subsection title="Entries in big directories">
+<p>
+<offset-table head-name="Name" head-data-size="Size" head-value="Contents">
+ <offset number="0" name="BigDirLoad" data-size="4">Load address; see <reference type="subsection"
+  name="Load and execution addresses" /></offset>
+ <offset number="4" name="BigDirExec" data-size="4">Execution address</offset>
+ <offset number="8" name="BigDirLen" data-size="4">Length in bytes</offset>
+ <offset number="12" name="BigDirIndDiscAdd" data-size="4">Indirect disc address</offset>
+ <offset number="16" name="BigDirAtts" data-size="4">Bits 0-7 are the <reference type="subsection" name="Attributes" />. The
+  others are reserved</offset>
+ <offset number="20" name="BigDirObNameLen" data-size="4">Length of the name, up to 255</offset>
+ <offset number="24" name="BigDirObNamePtr" data-size="4">Offset of the name from the start of the name heap</offset>
+</offset-table>
+</p>
+<p>
+In the name heap each name is followed by a byte of 13, and zeros up to a word boundary, in the same way as the name of the
+directory. The names need not be in the same order as the entries, so always use the offset. The entries themselves are in
+order, by the same rule as in <reference type="subsection" name="Rules for every directory" />.
+</p>
+</subsection>
+
+<subsection title="End of a big directory">
+<p>
+The last 8 bytes are the tail. Its offsets here are from the start of the tail:
+</p>
+<p>
+<offset-table head-name="Name" head-data-size="Size" head-value="Contents">
+ <offset number="0" name="BigDirEndName" data-size="4">The characters <code type="basic">oven</code></offset>
+ <offset number="4" name="BigDirEndMasSeq" data-size="1">Same as StartMasSeq</offset>
+ <offset number="5" data-size="2" state="reserved" />
+ <offset number="7" name="BigDirCheckByte" data-size="1">Check byte</offset>
+</offset-table>
+</p>
+<p>
+Just before the tail is a copy of the address of every entry, to help programs which repair damaged discs. It has
+one word for each entry, in the same order as the entries, and ends where the tail starts. The space between the name heap
+and this copy is
+zero. The copy is not included in the check byte, and nothing needs it to read the directory, but there must be room
+for it. A directory is full when this is not true:
+</p>
+<p>
+<extended-example type="pseudo">name heap end + 4 * BigDirEntries &lt;= tail start
+</extended-example>
+</p>
+<p>
+Each entry therefore takes 32 bytes, and its name. In the largest directory, of 4MB, there is room for 95324 entries with names
+of 10 characters, 80658 with names of 19, or 14563 with names of 255.
+</p>
+<p>
+The check byte is an <reference type="subsection" name="Accumulated check" /> of:
+<list type="ordered">
+ <item>every word from the start of the directory to the end of the name heap</item>
+ <item>BigDirEndName, as a word</item>
+ <item>the next three bytes, one by one.</item>
+</list>
+</p>
+</subsection>
+</section>
+
+<section title="Creating a disc">
+
+<subsection title="Standard floppy discs">
+<p>
+These are the values in the disc record of each standard floppy disc. Fields which are not shown are zero, except for the
+disc name and disc id.
+</p>
+<p>
+<extended-example type="format">Field           L       D       E       E+      F       F+
+log2secsize     8       10      10      10      10      10
+secspertrack    16      5       5       5       10      10
+heads           1       2       2       2       2       2
+density         2       2       2       2       4       4
+idlen           0       0       15      15      15      15
+log2bpmb        0       0       7       7       6       6
+skew            0       0       1       1       1       1
+lowsector       &amp;40     0       0       0       0       0
+nzones          0       0       1       1       4       4
+zone_spare      0       0       1312    1312    1600    1600
+root            &amp;200    &amp;400    &amp;203    &amp;301    &amp;209    &amp;33801
+disc_size       640K    800K    800K    800K    1600K   1600K
+format_version  0       0       0       1       0       1
+root_size       0       0       0       2048    0       2048
+</extended-example>
+</p>
+<p>
+L and D format discs have nowhere to store the record. The values are given for programs which need to describe such a disc.
+</p>
+</subsection>
+
+<subsection title="Smallest fragment">
+<p>
+Several of the steps below need the size of the smallest possible fragment, in allocation bits:
+</p>
+<p>
+<extended-example type="pseudo">unit         = larger of 1 and (sector size DIV LFAU)
+min_fragment = smallest multiple of unit which is
+               at least idlen + 1
+</extended-example>
+</p>
+<p>
+Every part of the disc has to be in some fragment. This means that no run of allocation bits shorter than min_fragment may
+be left over
+anywhere.
+</p>
+</subsection>
+
+<subsection title="Choosing the layout of a hard disc">
+<p>
+The LFAU is the choice which matters most. A small one wastes less space in small files, but makes the map larger, and
+FileCore keeps the whole map in memory. A good
+default is the smallest LFAU, of 1K or more, for which one copy of the map is no larger than 512K.
+</p>
+<p>
+To find a layout for one LFAU, which must be at least a sector:
+<list type="ordered">
+ <item>Choose the number of heads and of sectors on a track. For a drive which is addressed by sector number they can be any
+  values up to 255 which leave
+  little of the disc over. disc_size must be a whole number of cylinders.</item>
+ <item>Start with a zone_spare of 32 and an idlen of log2secsize + 3.</item>
+ <item>Work out the number of zones, and the bits in the last one:</item>
+</list>
+</p>
+<p>
+<extended-example type="pseudo">bits      = disc_size DIV LFAU + 480
+nzones    = bits DIV zone_bits, rounded up
+last_bits = bits - (nzones - 1) * zone_bits
+</extended-example>
+</p>
+<p>
+Reject the layout if any of the conditions below is not met. Try each larger idlen in turn, up to the limit for the format.
+If none is suitable, add 1 to zone_spare and start again from the smallest idlen. The larger zone_spare moves the ends of
+the zones, and the map with them.
+</p>
+<p>
+The conditions are:
+<list>
+ <item>The last zone is full, or both last_bits and zone_bits - last_bits are at least min_fragment.</item>
+ <item>There are at least 2 zones, so that the boot block and the map are in different ones.</item>
+ <item>(nzones &times; ids_per_zone) is no more than 2 to the power idlen.</item>
+ <item>In E format, there are no more than 127 zones, so that the sharing offset can reach the root directory.</item>
+ <item>The map, and the root directory after it, fit in the part of the middle zone which is on the disc. The space left
+  there is either none or at least min_fragment.</item>
+ <item>There are no defects in the boot block, the map or the root directory.</item>
+</list>
+</p>
+<p>
+idlen can be up to 15 in E format. In E+ format it can be up to 19, or 21 if the disc will be used only with versions of
+FileCore which allow it. See
+<reference type="subsection" name="Limits on the disc record" />. If no layout is suitable, try a larger LFAU.
+</p>
+<p>
+Last, choose the smallest log2sharesize for which 255 sharing units are at least as large as the smallest fragment. This
+allows nearly all of a shared object to be
+used.
+</p>
+</subsection>
+
+<subsection title="Placing the root directory">
+<p>
+In E and F format, the root directory shares object 2 with the map. It follows the second copy of the
+map at the next multiple of the
+sharing unit, and its address is given in <reference type="subsection" name="Position of the root directory" />.
+</p>
+<p>
+With big directories it must be in an object of its own, whatever idlen is, so that it can grow. See
+<reference type="subsection" name="Position of the root directory" />. Its fragment follows that of the map, in the middle zone. Its id is the first one of that zone, or 3 if
+the middle zone is zone 0. The sharing offset is 1, so that small files in the root directory can share
+the rest of the object:
+</p>
+<p>
+<extended-example type="pseudo">id = (nzones DIV 2) * ids_per_zone, or 3 if that is 0
+root = id * 256 + 1
+</extended-example>
+</p>
+</subsection>
+
+<subsection title="Making a new map">
+<p>
+Build the sector for each zone from zeros:
+<list type="ordered">
+ <item>In zone 0, store the disc record.</item>
+ <item>In zone 0 of a disc of more than one zone, start with a fragment of object 2 which goes from the start of the disc to
+  at least &hex;E00, for the boot block. On a hard disc of one zone, the fragment for the map covers this as well.</item>
+ <item>In the middle zone, start with a fragment of object 2 which is large enough for both copies of the map, and for the
+  root directory if it is in that object. If it is not, the fragment for the root directory comes next.</item>
+ <item>In the last zone, end with a fragment of object 1 for the allocation bits which are beyond the end of the disc, if
+  there are any.</item>
+ <item>Put a fragment of object 1 over each defect.</item>
+ <item>Make everything between these into free fragments, and link them together from FreeLink.</item>
+ <item>Set bit 15 of FreeLink, even if there are no free fragments.</item>
+ <item>Set CrossCheck to &hex;FF in one zone, and leave it zero in the others.</item>
+ <item>Work out ZoneCheck.</item>
+</list>
+</p>
+<p>
+Round the length of every fragment up to a multiple of the unit, and to at least min_fragment. If a fragment for a defect is
+too short, or would leave too short a gap beside it, make it
+larger so that it takes in some of the good space.
+</p>
+<p>
+The bits after the allocation bits of each zone are not used, so readers must ignore them. Leave them as zero. Some
+formatters put a fragment of object 1 there, or let the fragment of object 1 at the end of the last zone run on into them.
+</p>
+</subsection>
+
+<subsection title="Making an old map">
+<p>
+An empty disc has one free space, from the end of the root directory, or of the boot block on a hard disc, to the end of the
+disc. In units of 256 bytes it starts at 7 in L format, 12 on
+a D format floppy disc and 14 on a D format hard disc. FreeEnd is 3.
+</p>
+</subsection>
+
+<subsection title="Making an empty directory">
+<p>
+Start with a directory which is all zeros. The size is 1280 bytes for an old directory, and 2048 for the others. Then set:
+</p>
+<p>
+<definition-table head-name="Kind" head-value="Fields">
+ <definition name="Old and new">StartName and EndName, the name, the title, the parent address and the check byte</definition>
+ <definition name="Big">BigDirStartName, BigDirNameLen, BigDirSize, BigDirParent, BigDirName with its terminator, BigDirEndName and the check byte</definition>
+</definition-table>
+</p>
+<p>
+The two sequence numbers may both be zero. For the root directory use <code type="basic">$</code> as the name and title, and
+its own address as the parent.
+</p>
+</subsection>
+
+<subsection title="Writing the disc">
+<p>
+<list type="ordered">
+ <item>Overwrite the old boot block with zeros. If the work is interrupted, the disc is then not mistaken for a good
+  one.</item>
+ <item>Write the root directory.</item>
+ <item>Write both copies of the map.</item>
+ <item>Write the boot block. It holds the defect lists with their terminators, the same disc record as the map, and the
+  checksum. An empty first list is the single word &hex;20000000, and an empty second list is &hex;40000000.</item>
+</list>
+</p>
+<p>
+Nothing else has to be written. The contents of free space do not matter.
+</p>
+<p>
+A defect list which is too long for the boot block can be cut short with a new map, since the map keeps the defects out of
+use.
+</p>
+</subsection>
+</section>
+
+<section title="Allocating space">
+
+<subsection title="Space for a new object">
+<p>
+The format does not say where a file should go. Any free space can be used, as long as these rules are kept:
+<list>
+ <item>The object's id belongs to a zone where it has a fragment, and no other object uses that id.</item>
+ <item>The fragments are used in the order in which they will be found. See
+  <reference type="subsection" name="Finding the fragments of an object" />.</item>
+ <item>Every fragment is a multiple of the unit and at least min_fragment long, and so is any free fragment which is left.
+  If too little would be left, give it to the object. See
+  <reference type="subsection" name="Smallest fragment" />.</item>
+</list>
+</p>
+<p>
+FileCore puts a file near its directory. It starts at the zone of the directory and then tries the zones to each side,
+moving outwards. It uses the smallest free fragment in the zone which is
+large enough. Only if no zone has one does it split the file or move other files to make room. It
+starts from the middle zone when it creates a directory.
+</p>
+</subsection>
+
+<subsection title="Making a file longer">
+<p>
+If the file has its object to itself, and the last fragment is followed by free space, the fragment can be made longer.
+Otherwise a new fragment with the same id is needed. It must come after all the others in the order in which they are found.
+If there is no free space there, the
+file has to be copied to a new object.
+</p>
+<p>
+For example, take an object with an id belonging to zone 5, whose only fragment is in the middle of zone 5. A new fragment
+can be later in zone 5, or in any other zone. If it were
+earlier in zone 5, it would become the start of the file.
+</p>
+<p>
+A file which shares its object can only grow into the space before the next file in that object.
+</p>
+</subsection>
+
+<subsection title="Changing the size of a directory">
+<p>
+Old and new directories never change size. A big directory which is full has to be made larger, by a multiple of 2048 bytes:
+<list type="ordered">
+ <item>If other files share its object, and the larger directory would cover the start of any of them, move those files. They
+  can go later in the same object, or to another object which is shared only by files of this directory, or to new
+  objects.</item>
+ <item>If its object is still too small, make it longer in the same way as a file. The directory may then be in more than one
+  fragment. If it has to be copied to a new object, its address changes.</item>
+ <item>Move the tail to the new end, set BigDirSize, and write the copy of the addresses before the tail.</item>
+ <item>Set the length in the directory's own entry, which is in its parent. The root directory has no entry, so set
+  root_size in the disc record of both copies of the map.</item>
+</list>
+</p>
+<p>
+FileCore also makes a directory smaller, in units of 2048 bytes, when enough entries have been removed.
+</p>
+</subsection>
+
+<subsection title="Using shared objects">
+<p>
+Before a small file is given a new object, look for space in the objects already shared by the files of its directory, and
+in the one which holds the directory. A new object which has room to spare should be given a sharing offset of 1, not 0, so
+that later files can use the rest. FileCore only shares objects which are less than twice the size of the smallest fragment.
+</p>
+<p>
+A file which shares an object cannot be moved to another directory by moving its entry alone. The new directory would then
+refer to an object which belongs to the
+old one, and either could release it while the other still used it. Copy the data to new space instead.
+</p>
+</subsection>
+
+<subsection title="Releasing space">
+<p>
+When a file with a sharing offset of 0 is deleted, all the fragments of its object become free. When the sharing offset is
+not 0, first look at the
+address of the directory and of every other entry in it. If any of them has the same object id, and is not a file of zero
+length, the object is still in use and the map does not change.
+</p>
+<p>
+To make a fragment free, join it to any free fragment directly before or after it, and link the result into the chain in
+ascending order. When fragments are joined, the 1 bit which ended
+the first must be cleared, along with the number which started the second.
+</p>
+</subsection>
+</section>
+
+<section title="Using the format">
+
+<subsection title="Identifying the format">
+<p>
+Nothing on a disc names its format. It has to be found by looking for structures which are valid. For a hard disc:
+<list type="ordered">
+ <item>Read the boot block at &hex;C00, and check its checksum. If it is wrong, this is not a FileCore disc.</item>
+ <item>If its disc record gives a valid new map, the format is E, or E+ if format_version is 1.</item>
+ <item>Otherwise, if there is a valid old map at address 0, the format is D.</item>
+</list>
+</p>
+<p>
+For a floppy disc, or an image of one:
+<list type="ordered">
+ <item>Take the bytes at address 4 as a disc record. If it is for one zone, and gives a valid new map at address 0, the
+  format is E or E+.</item>
+ <item>If the boot block has a correct checksum, and its disc record gives a valid new map, the format is F or F+.</item>
+ <item>If there is a valid old map at address 0, the format is L if the disc has 256 byte sectors and D if it has 1024 byte
+  sectors. In an image, where the sector size is not known, look for a directory at &hex;200 for L, or at &hex;400 for
+  D.</item>
+</list>
+</p>
+<p>
+Check that every field of a disc record is in range before using it, as the bytes may be anything on a disc of another kind.
+</p>
+</subsection>
+
+<subsection title="Changing a disc">
+<p>
+Software which changes a disc must leave all of these true:
+<list>
+ <item>Every allocation bit belongs to exactly one fragment, and every free fragment is in the chain of its zone.</item>
+ <item>Free fragments which are next to each other have been joined into one, as FileCore does.</item>
+ <item>The ZoneCheck of each changed zone is right, and the CrossCheck bytes still combine to &hex;FF.</item>
+ <item>Both copies of the map are the same.</item>
+ <item>The entries of each changed directory are in order, its two sequence numbers are the same, and its check byte is
+  right.</item>
+ <item>The parent address in each directory is right. When a directory is moved to another, its own parent address changes.
+  When its indirect disc address changes, so do the parent addresses in the directories inside it.</item>
+</list>
+</p>
+<p>
+When FileCore changes more than one zone, it also changes the CrossCheck of the first and last of them. If only some of the
+changed zones reach the disc, the bytes no longer combine to &hex;FF, and the copy is known to be bad. Write the whole of
+one copy before starting the other, so that there is always one good copy.
+</p>
+</subsection>
+
+<subsection title="Versions of the format">
+<p>
+<definition-table head-name="Version" head-value="Change">
+ <definition name="Before RISC OS 2">Old maps, with old and new directories</definition>
+ <definition name="RISC OS 2">New maps: E format</definition>
+ <definition name="RISC OS 3">F format, and boot blocks on floppy discs</definition>
+ <definition name="RISC OS 3.5">Hard discs with old maps are no longer supported</definition>
+ <definition name="RISC OS 3.6">Discs larger than 512MB: disc_size_2, log2sharesize, big_flag, and the second defect list</definition>
+ <definition name="RISC OS 4">Big directories, more than 255 zones, and an idlen of more than 15: nzones_2, format_version and root_size</definition>
+ <definition name="FileCore 3.78">Known to accept sectors of 2048 and 4096 bytes, and an idlen of 20 or 21, which FileCore 3.59 does not</definition>
+</definition-table>
+</p>
+</subsection>
+
+<subsection title="Using newer discs on earlier systems">
+<p>
+Versions of FileCore before RISC OS 4 do not support E+ and F+ format. They are safe to use, but report errors:
+</p>
+<p>
+<definition-table head-name="Disc" head-value="Result">
+ <definition name="idlen over 15"><code type="basic">Disc not understood - has it been formatted?</code> when the disc is
+  mounted. The idlen and the address of the root directory are both refused</definition>
+ <definition name="Big directories, idlen of 15 or less"><code type="basic">Broken directory</code> when a directory is read, if
+  the disc is accepted</definition>
+</definition-table>
+</p>
+<p>
+Programs which work on the structures of a disc are not safe. A program which repairs discs, but does not know these formats,
+may take a good disc for a damaged one and destroy it. Software which changes a map should first check that idlen is one it
+supports, that format_version is 0 or 1, and that the reserved fields are zero, and refuse the disc if not.
+</p>
+</subsection>
+
+<subsection title="Limits on size">
+<p>
+FileCore holds the address of a sector in 29 bits. This limits a disc to 2 to the power 29 sectors, which is 256GB with 512
+byte sectors, and 2TB with 4096 byte
+sectors. The length of a file has 32 bits, so a file must be smaller than 4GB.
+</p>
+</subsection>
+</section>
+
+<section title="Examples">
+
+<subsection title="Following a pathname">
+<p>
+This complete example finds the file <filename>$.Dir.tiny</filename> on a 100MB E format hard disc, from the bytes on the
+disc. It assumes that
+all the check bytes have been tested. The disc record in the boot block, at &hex;DC0, is:
+</p>
+<p>
+<extended-example type="format">0000DC0  09 32 80 00 0D 0A 00 00 01 1A 20 00 35 02 00 00
+0000DD0  00 00 40 06 73 AD 52 65 66 44 69 73 63 48 45 20
+0000DE0  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+0000DF0  00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 1E
+</extended-example>
+</p>
+<p>
+This gives a sector size of 512 bytes, an idlen of 13, an LFAU of 1K, 26 zones, a zone_spare of 32, a root directory at
+&hex;235, and a size of &hex;6400000 bytes. The name is <code type="basic">RefDiscHE</code>. From these:
+</p>
+<p>
+<extended-example type="pseudo">zone_bits    = 8 * 512 - 32               = 4064
+ids_per_zone = 4064 DIV (13 + 1)          = 290
+middle zone  = 26 DIV 2                   = 13
+map address  = (13 * 4064 - 480) * 1024   = &amp;3320000
+</extended-example>
+</p>
+<p>
+The sector of the map for zone 13 is at &hex;3320000 + 13 &times; 512, which is &hex;3321A00:
+</p>
+<p>
+<extended-example type="format">3321A00  C3 50 80 FF 02 00 00 A8 EB EE BA 00 00 00 00 00
+</extended-example>
+</p>
+<p>
+FreeLink is &hex;8050, so the first free fragment is at bit 8 + &hex;50 = 88. The allocation bits start at bit 32, and divide
+into these fragments:
+</p>
+<p>
+<definition-table head-name="Bits" head-extra="Id" head-value="Disc address and size">
+ <definition name="32-59" extra="2">&hex;3320000, 28K: the map and the root directory</definition>
+ <definition name="60-73" extra="&amp;EBA">&hex;3327000, 14K</definition>
+ <definition name="74-87" extra="&amp;EBB">&hex;332A800, 14K</definition>
+ <definition name="88-4095" extra="Free">&hex;332E000 to the end of the zone. Its link is zero, as it is the last</definition>
+</definition-table>
+</p>
+<p>
+The root directory is in object 2, with a sharing offset of &hex;35. It starts &hex;34 sectors into the object, at
+&hex;3320000 + &hex;34 &times; 512 = &hex;3326800. Its third entry is at &hex;3326839:
+</p>
+<p>
+<extended-example type="format">3326839  44 69 72 0D 79 0D 00 00 00 00  Dir
+3326843  5D FD FF FF                    filetype &amp;FFD
+3326847  18 E7 42 4D                    date &amp;5D4D42E718
+332684B  00 08 00 00                    2048 bytes
+332684F  01 BB 0E                       address &amp;EBB01
+3326852  08                             a directory
+</extended-example>
+</p>
+<p>
+&hex;EBB01 is object &hex;EBB, and a sharing offset of 1, which is its start. The id divided by ids_per_zone gives zone 13,
+where the
+search for its fragments begins. There is only the one, at &hex;332A800, so the directory is there. Its entry for
+<filename>tiny</filename> has the address &hex;EBB0F and a length of 10. The file is
+therefore in the same object, &hex;E sectors from the start: the 10 bytes at &hex;332A800 + &hex;E &times; 512 =
+&hex;332C400.
+</p>
+</subsection>
+
+<subsection title="Finding the fragments of an object in C">
+<p>
+This fragment of a C program calls a function for each piece of an object, in order. It assumes that <code
+type="c">map</code> points to a complete
+copy of the map which has been checked, and that the variables hold the values described in
+<reference type="subsection" name="Zones" />. <code type="c">lfau</code> is the size of an LFAU in bytes.
+</p>
+<p>
+<extended-example type="c">static unsigned int get_bits(const unsigned char *sector,
+                             unsigned int bit, unsigned int count)
+{
+    unsigned int value = 0;
+    unsigned int i;
+
+    for (i = 0; i &lt; count; i++, bit++)
+        value |= ((sector[bit >> 3] >> (bit &amp; 7)) &amp; 1u) &lt;&lt; i;
+    return value;
+}
+
+void find_object(unsigned int id)
+{
+    unsigned int zone = (id == 2) ? nzones / 2
+                                  : id / (zone_bits / (idlen + 1));
+    unsigned int visited;
+
+    for (visited = 0; visited &lt; nzones; visited++)
+    {
+        const unsigned char *sector = map + zone * sector_size;
+        unsigned int bit = (zone == 0) ? 512 : 32;
+        unsigned int base = 512 - zone * zone_bits;
+        unsigned int link = get_bits(sector, 8, 15);
+        unsigned int next_free = (link != 0) ? 8 + link : 0;
+
+        while (bit &lt; zone_bits + 32)
+        {
+            int is_free = (bit == next_free);
+            unsigned int width = (is_free &amp;&amp; idlen > 15) ? 15
+                                                         : idlen;
+            unsigned int number = get_bits(sector, bit, width);
+            unsigned int end = bit + width;
+
+            while (get_bits(sector, end, 1) == 0)
+                end++;
+            end++;
+
+            if (is_free)
+                next_free = (number != 0) ? bit + number : 0;
+            else if (number == id)
+                found_piece(bit - base, end - bit);
+            bit = end;
+        }
+        zone = (zone + 1) % nzones;
+    }
+}
+</extended-example>
+</p>
+<p>
+The function is given the position of the piece on the disc and its length, both in LFAUs. Multiply them
+by <code type="c">lfau</code> to get a disc address and a length in bytes. Discs may be larger than 4GB, so this needs 64
+bit arithmetic. A program which may be given damaged discs
+must also stop looking for the end of a
+fragment when it reaches the end of the zone.
+</p>
+</subsection>
+</section>
+</chapter>
+
+<meta>
+<maintainer />
+<disclaimer>
+ <p>&copy; Gerph, 2026. Licensed under the Apache License, Version 2.0.</p>
+</disclaimer>
+<history>
+ <revision number="1" author="Gerph" date="26 Dec 2026" title="Initial version">
+  <change>Describes the format as used by FileCore 3.59 and 3.78, and how to create and change a disc.</change>
+ </revision>
+ <revision number="2" author="Gerph" date="30 Dec 2026" title="Growing directories">
+  <change>A big root directory must have an object of its own. It was described as optional when idlen is 15 or less.</change>
+  <change>Added how a directory changes size, how many entries it can hold, and that root_size may differ in the boot
+   block.</change>
+  <change>Added the largest map which FileCore can hold, and what earlier versions do with newer discs.</change>
+ </revision>
+</history>
+</meta>
+</riscos-prm>

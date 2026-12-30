@@ -1,0 +1,39 @@
+<?xml version='1.0' encoding='utf-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 457.92 446.4" width="4.77in" height="4.65in">
+<defs>
+    <style type="text/css">
+
+        text {
+            font-family: Optima, Vera Humana 95, Rachana, Sawasdee, sans-serif;
+        }
+    </style>
+</defs>
+<g transform="matrix(1.000000 0.000000 0.000000 1.000000 12.000000 12.000000)">
+  <rect x="-0.125in" y="-0.125in" width="4.768in" height="4.650in" fill="#fff" />
+  <rect x="0in" y="0in" width="3.400in" height="0.800in" fill="#CAFF70" stroke="#000000" stroke-width="0.028in" />
+  <rect x="0in" y="0.800in" width="3.400in" height="0.400in" fill="#FFBBFF" stroke="#000000" stroke-width="0.028in" />
+  <rect x="0in" y="1.200in" width="3.400in" height="0.800in" fill="#BFEFFF" stroke="#000000" stroke-width="0.028in" />
+  <rect x="0in" y="2in" width="3.400in" height="0.800in" fill="#BFEFFF" stroke="#000000" stroke-width="0.028in" />
+  <rect x="0in" y="2.800in" width="3.400in" height="0.800in" fill="#CAFF70" stroke="#000000" stroke-width="0.028in" />
+  <rect x="0in" y="3.600in" width="3.400in" height="0.400in" fill="#FFD700" stroke="#000000" stroke-width="0.028in" />
+  <rect x="0in" y="4.000in" width="3.400in" height="0.400in" fill="#FFFFFF" stroke="#000000" stroke-width="0.028in" />
+  <g>
+    <text x="1.700in" y="0.400in" fill="#000000" style="text-anchor: middle; dominant-baseline: middle;">Files and free space</text>
+    <text x="3.518in" y="0.800in" fill="#000000" style="dominant-baseline: middle; font-family: Optima, Vera Humana 95, Rachana, Sawasdee, sans-serif;">&amp;3327000</text>
+    <text x="3.518in" y="0.050in" fill="#000000" style="dominant-baseline: hanging; font-family: Optima, Vera Humana 95, Rachana, Sawasdee, sans-serif;">&amp;6400000</text>
+    <text x="1.700in" y="1in" fill="#000000" style="text-anchor: middle; dominant-baseline: middle;">Root directory</text>
+    <text x="3.518in" y="1.200in" fill="#000000" style="dominant-baseline: middle; font-family: Optima, Vera Humana 95, Rachana, Sawasdee, sans-serif;">&amp;3326800</text>
+    <text x="1.700in" y="1.600in" fill="#000000" style="text-anchor: middle; dominant-baseline: middle;">Map, second copy</text>
+    <text x="3.518in" y="2in" fill="#000000" style="dominant-baseline: middle; font-family: Optima, Vera Humana 95, Rachana, Sawasdee, sans-serif;">&amp;3323400</text>
+    <text x="1.700in" y="2.400in" fill="#000000" style="text-anchor: middle; dominant-baseline: middle;">Map, first copy</text>
+    <text x="3.518in" y="2.800in" fill="#000000" style="dominant-baseline: middle; font-family: Optima, Vera Humana 95, Rachana, Sawasdee, sans-serif;">&amp;3320000</text>
+    <text x="1.700in" y="3.200in" fill="#000000" style="text-anchor: middle; dominant-baseline: middle;">Files and free space</text>
+    <text x="3.518in" y="3.600in" fill="#000000" style="dominant-baseline: middle; font-family: Optima, Vera Humana 95, Rachana, Sawasdee, sans-serif;">&amp;E00</text>
+    <text x="1.700in" y="3.800in" fill="#000000" style="text-anchor: middle; dominant-baseline: middle;">Boot block</text>
+    <text x="3.518in" y="4.000in" fill="#000000" style="dominant-baseline: middle; font-family: Optima, Vera Humana 95, Rachana, Sawasdee, sans-serif;">&amp;C00</text>
+    <text x="1.700in" y="4.200in" fill="#000000" style="text-anchor: middle; dominant-baseline: middle;">Not used by FileCore</text>
+    <text x="3.518in" y="4.350in" fill="#000000" style="font-family: Optima, Vera Humana 95, Rachana, Sawasdee, sans-serif;">&amp;0</text>
+  </g>
+</g>
+
+</svg>
