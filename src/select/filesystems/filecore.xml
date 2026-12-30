@@ -8,6 +8,74 @@
 <p>
 FileCore has been updated to provide access to larger discs and to avoid limitations of the earlier interfaces.
 </p>
+<p>
+From RISC OS 4 it also supports discs with <em>big directories</em> and <em>big maps</em>, which are the E+ and F+ formats.
+Files on them can have names of up to 255 characters, a directory can hold any number of files up to a size of 4MB, and small
+files waste less space on large discs. The structures on the disc are described in the chapter
+<reference type="document" name="FileCore disc format" href="filecoreformat" />.
+</p>
+</section>
+
+<section title="Technical Details">
+<subsection title="Using discs with big directories">
+<p>
+Programs which use files through FileSwitch need no changes, as long as they allow for names of more than 10 characters and
+directories of more than 77 entries.
+</p>
+<p>
+Programs which read or write the structures of a disc must know these formats. A program which does not, such as an older
+disc repair program, can destroy the contents of the disc. The disc record tells them apart: format_version, at offset 44, is
+1 for a disc with big directories, and idlen, at offset 4, is over 15 for one with a big map.
+</p>
+</subsection>
+
+<subsection title="Disc records">
+<p>
+The disc record passed to and from the FileCore SWIs has these additional fields. They were reserved, and zero, in earlier
+versions:
+</p>
+<p>
+<offset-table head-name="Name" head-data-size="Size" head-value="Contents">
+ <offset number="42" name="nzones_2" data-size="1">Number of zones in the map, bits 8-15</offset>
+ <offset number="44" name="format_version" data-size="4">0 for new directories, or 1 for big directories</offset>
+ <offset number="48" name="root_size" data-size="4">Size of the root directory in bytes, if format_version is 1</offset>
+</offset-table>
+</p>
+</subsection>
+
+<subsection title="Long names">
+<p>
+What happens to a name which is too long depends on the <userinput>*Configure Truncate</userinput> setting, as on other
+discs. If it is on, the name is cut to the longest which the disc allows, and otherwise an error is returned. The longest name
+is 255 characters in a big directory, and 10 characters in others.
+</p>
+</subsection>
+
+<subsection title="Memory use">
+<p>
+The map of each disc is held in a dynamic area, and not in the relocatable module area. There is one area for each drive which
+is configured, named after the filing system and the drive, such as <code type="basic">ADFS Map (Drive 4)</code>. It has no
+memory until a disc is mounted, grows to fit the map of that disc, and is emptied when the disc is dismounted.
+</p>
+<p>
+Each filing system also has one area which holds the directory being changed. It starts at 2K, and grows to the size of
+the largest directory which has been used, up to 4MB. None of these areas can be written to in user mode.
+</p>
+</subsection>
+
+<subsection title="Output of *Map">
+<p>
+The first line printed by <userinput>*Map</userinput> says which kind of map and directories the disc has:
+</p>
+<p>
+<definition-table head-name="Text" head-value="Disc">
+ <definition name="new map, new directories">E or F format</definition>
+ <definition name="new map, big directories">E+ or F+ format, with an idlen of 15 or less</definition>
+ <definition name="big map, big directories">E+ or F+ format, with an idlen of more than 15</definition>
+ <definition name="big map, new directories">An idlen of 16, without big directories. Discs should not be formatted like this</definition>
+</definition-table>
+</p>
+</subsection>
 </section>
 
 <section title="SWI Calls">
@@ -102,6 +170,9 @@ This SWI is used to read the feature set of the FileCore module. If it returns a
   </revision>
   <revision number="2" author="gerph" date="8 Oct 2026" title="PRM-in-XML version">
     <change>Recreated documentation in PRM-in-XML format.</change>
+  </revision>
+  <revision number="3" author="gerph" date="30 Dec 2026" title="Big directories and big maps">
+    <change>Added the changes made for RISC OS 4: big directories, big maps, and the memory used for them.</change>
   </revision>
  </history>
 
