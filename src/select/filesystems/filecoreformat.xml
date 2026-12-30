@@ -1161,7 +1161,7 @@ larger so that it takes in some of the good space.
 </p>
 <p>
 The bits after the allocation bits of each zone are not used, so readers must ignore them. Leave them as zero. Some
-formatters put a fragment of object 1 there.
+formatters put a fragment of object 1 there, or let the fragment of object 1 at the end of the last zone run on into them.
 </p>
 </subsection>
 
